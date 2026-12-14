@@ -2503,7 +2503,7 @@ function _pptGoSlide(n){
   if(next)next.style.opacity=n<PPT_STATE.totalSlides?'1':'0.3';
   // Load slide image — use pre-built URL from Apps Script + timestamp cache-buster
   if(PPT_STATE.slideUrls.length>=n){
-    var imgUrl=PPT_STATE.slideUrls[n-1]+'&_cb='+Date.now();
+    var imgUrl=PPT_STATE.slideUrls[n-1];if(imgUrl.indexOf('docs.google.com')>-1)imgUrl+='&_cb='+Date.now();
     console.log('Loading slide '+n+':',imgUrl);
     _pptShowImage(imgUrl);
   }
@@ -3180,10 +3180,42 @@ function fcListen(idx) {
   if (LFA.idx === idx) { if (LFA.st === 'playing' || LFA.st === 'loading') { lfaStop(); return; } if (LFA.st === 'paused') { lfaResume(); return; } }
   lfaPlay(idx, LANG);
 }
+
+// ---------- card thumbnails: heal Drive links that fail without a Google sign-in ----------
+var _TH = { q: [], imgs: {}, t: null, tried: {} };
+function _thumbPlaceholder(img) {
+  var ac = img.getAttribute('data-ac') || '#21409a', w = img.parentElement; if (!w) return;
+  w.innerHTML = '<div class="fc-thumb-placeholder" style="background:linear-gradient(145deg,' + ac + ',#080c14)"><div class="tpi">&#128203;</div></div>';
+}
+function _thumbErr(img) {
+  var m = /[?&]id=([-\w]+)/.exec(img.getAttribute('src') || ''), id = m && m[1];
+  if (!id || _TH.tried[id]) { _thumbPlaceholder(img); return; }
+  (_TH.imgs[id] = _TH.imgs[id] || []).push(img);
+  if (_TH.q.indexOf(id) < 0) _TH.q.push(id);
+  clearTimeout(_TH.t); _TH.t = setTimeout(_thumbFlush, 200);
+}
+function _thumbFlush() {
+  var ids = _TH.q.splice(0, 30); if (!ids.length) return;
+  ids.forEach(function(i) { _TH.tried[i] = 1; });
+  var cbn = '_thcb' + Date.now() + Math.floor(Math.random() * 1000), sc = document.createElement('script'), done = false;
+  function fail() { ids.forEach(function(i) { (_TH.imgs[i] || []).forEach(_thumbPlaceholder); delete _TH.imgs[i]; }); }
+  var tid = setTimeout(function() { if (done) return; done = true; delete window[cbn]; fail(); }, 20000);
+  window[cbn] = function(res) {
+    if (done) return; done = true; clearTimeout(tid); delete window[cbn]; if (sc.parentNode) sc.parentNode.removeChild(sc);
+    var map = (res && res.map) || {};
+    ids.forEach(function(i) {
+      (_TH.imgs[i] || []).forEach(function(img) { if (map[i]) img.src = map[i]; else _thumbPlaceholder(img); });
+      delete _TH.imgs[i];
+    });
+  };
+  sc.onerror = function() { if (done) return; done = true; clearTimeout(tid); delete window[cbn]; fail(); };
+  sc.src = API_BASE + '?action=thumbUrls&ids=' + encodeURIComponent(ids.join(',')) + '&callback=' + cbn;
+  document.head.appendChild(sc);
+}
 function fcCardHtml(r, idx) {
   var accent = catColor(r.cat || ''), hasPpt = !!r.pptLink, hasThumb = !!r.thumb, hasAny = !!(r.descEN || r.descHI || r.descAR);
   var thumbHtml = hasThumb
-    ? '<div class="fc-thumb-wrap"><img src="' + esc(r.thumb) + '" alt="" loading="lazy" onerror="this.parentElement.innerHTML=\'<div class=&quot;fc-thumb-placeholder&quot; style=&quot;background:linear-gradient(145deg,' + accent + ',#080c14)&quot;><div class=&quot;tpi&quot;>&#128203;</div></div>\'">' + (hasPpt ? '<div class="fc-thumb-badge">&#128218; Slides EN &middot; &#2361;&#2367; &middot; &#1593;</div>' : '') + '</div>'
+    ? '<div class="fc-thumb-wrap"><img src="' + esc(r.thumb) + '" alt="" loading="lazy" data-ac="' + esc(accent) + '" onerror="_thumbErr(this)">' + (hasPpt ? '<div class="fc-thumb-badge">&#128218; Slides EN &middot; &#2361;&#2367; &middot; &#1593;</div>' : '') + '</div>'
     : '<div class="fc-thumb-wrap" style="background:linear-gradient(145deg,' + accent + ',#080c14)"><div class="fc-thumb-placeholder"><div class="tpi">&#128203;</div><span>' + (r.ppt ? 'Preview pending' : t('ppt_pending')) + '</span></div></div>';
   return '<div class="fc" role="button" tabindex="0" data-i="' + idx + '" aria-label="' + esc(lt('open') + ' ' + r.id) + '" style="border-top:3px solid ' + accent + '" onclick="fcOpen(' + idx + ',event)" onkeydown="fcKey(event,' + idx + ')">' +
     thumbHtml +
