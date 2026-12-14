@@ -3195,11 +3195,11 @@ function _thumbErr(img) {
   clearTimeout(_TH.t); _TH.t = setTimeout(_thumbFlush, 200);
 }
 function _thumbFlush() {
-  var ids = _TH.q.splice(0, 30); if (!ids.length) return;
+  var ids = _TH.q.splice(0, 8); if (!ids.length) return;
   ids.forEach(function(i) { _TH.tried[i] = 1; });
   var cbn = '_thcb' + Date.now() + Math.floor(Math.random() * 1000), sc = document.createElement('script'), done = false;
   function fail() { ids.forEach(function(i) { (_TH.imgs[i] || []).forEach(_thumbPlaceholder); delete _TH.imgs[i]; }); }
-  var tid = setTimeout(function() { if (done) return; done = true; delete window[cbn]; fail(); }, 20000);
+  var tid = setTimeout(function() { if (done) return; done = true; delete window[cbn]; fail(); }, 45000);
   window[cbn] = function(res) {
     if (done) return; done = true; clearTimeout(tid); delete window[cbn]; if (sc.parentNode) sc.parentNode.removeChild(sc);
     var map = (res && res.map) || {};
@@ -3207,6 +3207,7 @@ function _thumbFlush() {
       (_TH.imgs[i] || []).forEach(function(img) { if (map[i]) img.src = map[i]; else _thumbPlaceholder(img); });
       delete _TH.imgs[i];
     });
+    if (_TH.q.length) setTimeout(_thumbFlush, 50);
   };
   sc.onerror = function() { if (done) return; done = true; clearTimeout(tid); delete window[cbn]; fail(); };
   sc.src = API_BASE + '?action=thumbUrls&ids=' + encodeURIComponent(ids.join(',')) + '&callback=' + cbn;
