@@ -1521,8 +1521,8 @@ function _fcImgStrip(r){
   var u=r.unsafePic||'',s=r.safePic||'';
   if(!u&&!s)return '';
   var out='<div class="fc-imgs">';
-  if(u)out+='<div class="fc-img unsafe"><img src="'+esc(u)+'" loading="lazy" onclick="fdZoom(this)" onerror="this.parentElement.style.display=&quot;none&quot;"><span class="fci-tag bad">&#9888; UNSAFE</span></div>';
-  if(s)out+='<div class="fc-img safe"><img src="'+esc(s)+'" loading="lazy" onclick="fdZoom(this)" onerror="this.parentElement.style.display=&quot;none&quot;"><span class="fci-tag good">&#10003; SAFE</span></div>';
+  if(u)out+='<div class="fc-img unsafe"><img src="'+esc(u)+'" loading="lazy" data-full="1" data-ph="parent" onclick="fdZoom(this)" onerror="_thumbErr(this)"><span class="fci-tag bad">&#9888; UNSAFE</span></div>';
+  if(s)out+='<div class="fc-img safe"><img src="'+esc(s)+'" loading="lazy" data-full="1" data-ph="parent" onclick="fdZoom(this)" onerror="_thumbErr(this)"><span class="fci-tag good">&#10003; SAFE</span></div>';
   return out+'</div>';
 }
 
@@ -2513,6 +2513,7 @@ function _pptShowImage(url){
   _pptShowLoading(true);
   var frame=document.getElementById('pptFrame');if(frame)frame.style.display='none';
   var img=document.getElementById('pptSlideImg');
+  img.removeAttribute('data-healed');
   img.style.transition='none';img.style.opacity='0';img.style.display='block';
   img.onload=function(){
     _pptShowLoading(false);
@@ -2520,6 +2521,11 @@ function _pptShowImage(url){
   };
   img.onerror=function(){
     console.warn('Slide image failed to load. Check altasnim.com sign-in.');
+    if(PPT_STATE.slide===1&&PPT_STATE.fileId&&!img.getAttribute('data-healed')){
+      img.setAttribute('data-healed','1');
+      _thumbGet(PPT_STATE.fileId,false,function(u){if(u){img.src=u;}else{img.style.display='none';_pptFallbackIframe();}});
+      return;
+    }
     img.style.display='none';
     _pptFallbackIframe();
   };
@@ -3181,38 +3187,50 @@ function fcListen(idx) {
   lfaPlay(idx, LANG);
 }
 
-// ---------- card thumbnails: heal Drive links that fail without a Google sign-in ----------
-var _TH = { q: [], imgs: {}, t: null, tried: {} };
-function _thumbPlaceholder(img) {
-  var ac = img.getAttribute('data-ac') || '#21409a', w = img.parentElement; if (!w) return;
-  w.innerHTML = '<div class="fc-thumb-placeholder" style="background:linear-gradient(145deg,' + ac + ',#080c14)"><div class="tpi">&#128203;</div></div>';
-}
-function _thumbErr(img) {
-  var m = /[?&]id=([-\w]+)/.exec(img.getAttribute('src') || ''), id = m && m[1];
-  if (!id || _TH.tried[id]) { _thumbPlaceholder(img); return; }
-  (_TH.imgs[id] = _TH.imgs[id] || []).push(img);
-  if (_TH.q.indexOf(id) < 0) _TH.q.push(id);
+// ---------- image healing: Drive links fail without a Google sign-in; the server sends a cookie-free copy ----------
+var _TH = { q: [], w: {}, res: {}, t: null };
+function _thumbIdFrom(u) { var m = /[?&]id=([-\w]+)/.exec(u || ''); return m && m[1]; }
+function _thumbGet(id, full, cb) {
+  var key = (full ? 'f:' : 't:') + id;
+  if (key in _TH.res) { cb(_TH.res[key]); return; }
+  (_TH.w[key] = _TH.w[key] || []).push(cb);
+  if (_TH.q.indexOf(key) < 0) _TH.q.push(key);
   clearTimeout(_TH.t); _TH.t = setTimeout(_thumbFlush, 200);
 }
 function _thumbFlush() {
-  var ids = _TH.q.splice(0, 8); if (!ids.length) return;
-  ids.forEach(function(i) { _TH.tried[i] = 1; });
+  var keys = _TH.q.splice(0, 8); if (!keys.length) return;
+  var ids = [], fids = [];
+  keys.forEach(function(k) { (k.charAt(0) === 'f' ? fids : ids).push(k.slice(2)); });
   var cbn = '_thcb' + Date.now() + Math.floor(Math.random() * 1000), sc = document.createElement('script'), done = false;
-  function fail() { ids.forEach(function(i) { (_TH.imgs[i] || []).forEach(_thumbPlaceholder); delete _TH.imgs[i]; }); }
-  var tid = setTimeout(function() { if (done) return; done = true; delete window[cbn]; fail(); }, 45000);
-  window[cbn] = function(res) {
-    if (done) return; done = true; clearTimeout(tid); delete window[cbn]; if (sc.parentNode) sc.parentNode.removeChild(sc);
-    var map = (res && res.map) || {};
-    ids.forEach(function(i) {
-      (_TH.imgs[i] || []).forEach(function(img) { if (map[i]) img.src = map[i]; else _thumbPlaceholder(img); });
-      delete _TH.imgs[i];
+  function finish(res) {
+    keys.forEach(function(k) {
+      var id = k.slice(2), uri = res ? ((k.charAt(0) === 'f' ? res.fmap : res.map) || {})[id] || null : null;
+      if (uri) _TH.res[k] = uri; var ws = _TH.w[k] || []; delete _TH.w[k]; ws.forEach(function(f) { try { f(uri); } catch (e) {} });
     });
     if (_TH.q.length) setTimeout(_thumbFlush, 50);
-  };
-  sc.onerror = function() { if (done) return; done = true; clearTimeout(tid); delete window[cbn]; fail(); };
-  sc.src = API_BASE + '?action=thumbUrls&ids=' + encodeURIComponent(ids.join(',')) + '&callback=' + cbn;
+  }
+  var tid = setTimeout(function() { if (done) return; done = true; delete window[cbn]; finish(null); }, 45000);
+  window[cbn] = function(res) { if (done) return; done = true; clearTimeout(tid); delete window[cbn]; if (sc.parentNode) sc.parentNode.removeChild(sc); finish(res); };
+  sc.onerror = function() { if (done) return; done = true; clearTimeout(tid); delete window[cbn]; finish(null); };
+  sc.src = API_BASE + '?action=thumbUrls' + (ids.length ? '&ids=' + encodeURIComponent(ids.join(',')) : '') +
+           (fids.length ? '&fids=' + encodeURIComponent(fids.join(',')) : '') + '&callback=' + cbn;
   document.head.appendChild(sc);
 }
+function _thumbPlaceholder(img) {
+  var mode = img.getAttribute('data-ph'), w = img.parentElement; if (!w) return;
+  if (mode === 'hide') { img.style.display = 'none'; return; }
+  if (mode === 'parent') { w.style.display = 'none'; return; }
+  var ac = img.getAttribute('data-ac') || '#21409a';
+  w.innerHTML = '<div class="fc-thumb-placeholder" style="background:linear-gradient(145deg,' + ac + ',#080c14)"><div class="tpi">&#128203;</div></div>';
+}
+function _thumbErr(img) {
+  if (img.getAttribute('data-healed')) { _thumbPlaceholder(img); return; }
+  var id = _thumbIdFrom(img.getAttribute('src'));
+  if (!id) { _thumbPlaceholder(img); return; }
+  img.setAttribute('data-healed', '1');
+  _thumbGet(id, img.getAttribute('data-full') === '1', function(uri) { if (uri) img.src = uri; else _thumbPlaceholder(img); });
+}
+
 function fcCardHtml(r, idx) {
   var accent = catColor(r.cat || ''), hasPpt = !!r.pptLink, hasThumb = !!r.thumb, hasAny = !!(r.descEN || r.descHI || r.descAR);
   var thumbHtml = hasThumb
@@ -4022,8 +4040,8 @@ function openCveModal(idx){
   CVE.record=r; CVE.lang=LANG;
   // Preload safe/unsafe images (CORS-safe attempt for canvas)
   CVE.imgU=null;CVE.imgS=null;
-  if(r.unsafePic){var iu=new Image();iu.crossOrigin='anonymous';iu.onload=function(){CVE.imgU=iu;};iu.src=r.unsafePic;}
-  if(r.safePic){var isf=new Image();isf.crossOrigin='anonymous';isf.onload=function(){CVE.imgS=isf;};isf.src=r.safePic;}
+  if(r.unsafePic){var iu=new Image();iu.crossOrigin='anonymous';iu.onload=function(){CVE.imgU=iu;};iu.onerror=function(){var q=_thumbIdFrom(r.unsafePic);if(q)_thumbGet(q,true,function(u){if(!u)return;var i2=new Image();i2.onload=function(){CVE.imgU=i2;};i2.src=u;});};iu.src=r.unsafePic;}
+  if(r.safePic){var isf=new Image();isf.crossOrigin='anonymous';isf.onload=function(){CVE.imgS=isf;};isf.onerror=function(){var q=_thumbIdFrom(r.safePic);if(q)_thumbGet(q,true,function(u){if(!u)return;var i2=new Image();i2.onload=function(){CVE.imgS=i2;};i2.src=u;});};isf.src=r.safePic;}
   CVE.scenes=cveScenes(r,LANG);
   CVE.audios=new Array(CVE.scenes.length).fill(null);
   CVE.sceneIdx=0; CVE.sceneStart=0; CVE.globalStart=0;
@@ -4532,7 +4550,7 @@ function renderVideoGallery(){
     window._VL_PPT.push({link:r.pptLink||'',id:r.id||''});
     var accent=catColor(r.cat);
     var poster=r.thumb
-      ?'<img src="'+esc(r.thumb)+'" alt="" loading="lazy" onerror="this.style.display=\'none\'">'
+      ?'<img src="'+esc(r.thumb)+'" alt="" loading="lazy" data-ph="hide" onerror="_thumbErr(this)">'
       :'<div class="vl-poster-bg" style="background:linear-gradient(145deg,'+accent+',#080c14)"><div class="vl-poster-icon">&#127909;</div></div>';
     // Estimate duration from scene count
     var sceneCount=[r.descEN,r.findEN,r.learnEN].filter(Boolean).length+2;
