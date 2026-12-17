@@ -8,6 +8,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.7.1/jspdf.plugin.autotable.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <style>
 /* ============================================================
    LFI CORE — VISUAL/UX UPGRADE LAYER
@@ -828,6 +829,34 @@ html[dir="rtl"] #sb{border-right:0;border-left:1px solid rgba(255,255,255,.30);b
   #page-committee [style*="display:flex"]{flex-wrap:wrap}
 }
 /* ═══ END PHONE LAYER ═══ */
+
+/* ═══ SCREEN PRINT / PDF EXPORT ═══ */
+@page{size:A4 landscape;margin:8mm}
+@media print{
+  html,body{height:auto!important;overflow:visible!important;background:#fff!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  #sb,#mobileNav,#moreSheet,#stog,#fxBg,.grad,#pdfProg,.ltgl,.btn-exp,#refBtn,#lu,.fc-audio,.fc-listen,#fb .fb-actions{display:none!important}
+  #main{margin:0!important;display:block!important;padding:0!important;height:auto!important;overflow:visible!important}
+  #topbar{position:static!important;box-shadow:none!important;background:#fff!important;border-bottom:3px solid #21409a;padding:4px 0 6px!important}
+  #content{padding:6px 0!important;overflow:visible!important;height:auto!important}
+  .page:not(.active){display:none!important}
+  *{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;animation:none!important;transition:none!important;box-shadow:none!important}
+  #fcGrid{grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:10px!important}
+  .vl-grid,#vlGrid{grid-template-columns:repeat(4,minmax(0,1fr))!important}
+  .fc,.cc,.kc,.vl-card,canvas,.fd-sec{break-inside:avoid;page-break-inside:avoid}
+}
+html.pdfcap,html.pdfcap body{height:auto!important;overflow:visible!important}
+html.pdfcap #sb,html.pdfcap #mobileNav,html.pdfcap #moreSheet,html.pdfcap #stog,html.pdfcap #fxBg,html.pdfcap .grad,html.pdfcap #pdfProg{display:none!important}
+html.pdfcap #main{margin:0!important;display:block!important;height:auto!important;overflow:visible!important}
+html.pdfcap #content{overflow:visible!important;height:auto!important;max-height:none!important}
+html.pdfcap *{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;animation:none!important;transition:none!important}
+#pdfProg{position:fixed;inset:0;z-index:99999;display:none;align-items:center;justify-content:center;background:rgba(20,28,60,.55)}
+#pdfProg.on{display:flex}
+#pdfProg .pp-box{background:#fff;border-radius:14px;padding:22px 26px;min-width:280px;max-width:90vw;text-align:center;box-shadow:0 18px 50px rgba(0,0,0,.35);font-family:inherit}
+#pdfProg .pp-t{font-weight:800;color:#21409a;font-size:15px;margin-bottom:6px}
+#pdfProg .pp-s{font-size:12px;color:#4d555b;margin-bottom:12px}
+#pdfProg .pp-bar{height:8px;border-radius:6px;background:#e3e8f5;overflow:hidden}
+#pdfProg .pp-bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#21409a,#f58220);transition:width .25s}
+/* ═══ END SCREEN PRINT / PDF EXPORT ═══ */
 </style>
 </head>
 
@@ -872,6 +901,9 @@ html[dir="rtl"] #sb{border-right:0;border-left:1px solid rgba(255,255,255,.30);b
       <div class="exp-menu" id="expMenu">
         <button onclick="exportExcel();closeAllExp()">&#128202; Excel (.xlsx)</button>
         <button onclick="exportPDF();closeAllExp()">&#128196; PDF Report</button>
+        <button onclick="printScreen();closeAllExp()">&#128424; Print this screen (Save as PDF)</button>
+        <button onclick="pdfThisScreen();closeAllExp()">&#128247; This screen &rarr; PDF file</button>
+        <button onclick="pdfAllScreens();closeAllExp()">&#128218; All screens &rarr; one PDF</button>
       </div>
     </div>
     <button class="bref" id="refBtn" onclick="refresh()">&#8635; Refresh Data</button>
@@ -3441,6 +3473,115 @@ function exportExcel(){
     var url=URL.createObjectURL(blob);var a=document.createElement('a');a.href=url;a.download='ATNM_LFI_Register_'+new Date().toISOString().slice(0,10)+'.xlsx';
     document.body.appendChild(a);a.click();document.body.removeChild(a);setTimeout(function(){URL.revokeObjectURL(url);},3000);
   }catch(e){alert('Excel error:\n'+e.message);}
+}
+
+
+// ── Screen print / screen-to-PDF export ───────────────────────
+var PDF_BUSY=false;
+var PDF_SCREENS=[
+  {page:'lfi',title:'LFI Hub \u2014 Flashcards',wait:2200},
+  {page:'videos',title:'LFI Hub \u2014 Videos',wait:1400},
+  {page:'overview',title:'Overview Dashboard',wait:2200},
+  {page:'committee',title:'LFI Committee',wait:1600}
+];
+function _pdfStamp(){var n=new Date(),p=function(x){return (x<10?'0':'')+x;};return n.getFullYear()+'-'+p(n.getMonth()+1)+'-'+p(n.getDate());}
+function _pdfTitle(){var e=document.getElementById('ptitle');return (e&&e.textContent)||'LFI CORE';}
+function _pdfNavEl(page){return document.querySelector('#sb nav a[onclick*="\''+page+'\'"]');}
+function _pdfProg(on,title,sub,pct){
+  var el=document.getElementById('pdfProg');
+  if(!el){el=document.createElement('div');el.id='pdfProg';el.innerHTML='<div class="pp-box"><div class="pp-t"></div><div class="pp-s"></div><div class="pp-bar"><i></i></div></div>';document.body.appendChild(el);}
+  el.classList.toggle('on',!!on);if(!on)return;
+  el.querySelector('.pp-t').textContent=title||'';el.querySelector('.pp-s').textContent=sub||'';el.querySelector('.pp-bar i').style.width=(pct||0)+'%';
+}
+function _pdfWait(ms){return new Promise(function(r){setTimeout(r,ms);});}
+// 1) Native print — vector text, photos exactly as on screen. In the print dialog choose "Save as PDF".
+function printScreen(){
+  var old=document.title;
+  document.title='LFI_CORE_'+_pdfTitle().replace(/[^\w]+/g,'_').replace(/^_|_$/g,'')+'_'+_pdfStamp();
+  var restore=function(){document.title=old;window.removeEventListener('afterprint',restore);};
+  window.addEventListener('afterprint',restore);
+  try{window.print();}catch(e){restore();alert('Printing is blocked in this view. Open the dashboard in its own browser tab and try again.');}
+}
+// capture the visible screen to a canvas (full height, desktop layout even on a phone)
+function _pdfCapture(){
+  if(!window.html2canvas)return Promise.reject(new Error('Screenshot library not loaded (check internet / cdnjs access).'));
+  var el=document.getElementById('content');
+  return window.html2canvas(el,{scale:1.5,useCORS:true,backgroundColor:'#f4f6fb',windowWidth:1400,logging:false,
+    onclone:function(doc){doc.documentElement.classList.add('pdfcap');var c=doc.getElementById('content');if(c){c.style.width='1300px';}
+      doc.querySelectorAll('img[loading="lazy"]').forEach(function(i){i.setAttribute('loading','eager');});
+      try{ // safe page-break positions: bottoms of cards/panels that no other card straddles
+        var top0=c.getBoundingClientRect().top,els=[].slice.call(c.querySelectorAll('.fc,.vl-card,.cc,.kc,.card,.pnl,.panel,.fd-sec,.exp-card,.cm-card,.atr-card')).map(function(e){var r=e.getBoundingClientRect();return {t:r.top-top0,b:r.bottom-top0};}).filter(function(r){return r.b-r.t>20;});
+        var cand={};els.forEach(function(e){cand[Math.round(e.b)]=1;});
+        window.__pdfBreaks=Object.keys(cand).map(Number).filter(function(y){return !els.some(function(e){return e.t<y-2&&e.b>y+2;});}).sort(function(a,b){return a-b;});
+      }catch(e){window.__pdfBreaks=[];}}}).then(function(cv){cv.__breaks=(window.__pdfBreaks||[]).slice();return cv;});
+}
+// add one captured screen to the jsPDF document (sliced across A4-landscape pages)
+function _pdfAddScreen(doc,canvas,title,state){
+  var PW=297,PH=210,TOP=15,BOT=9,M=9,aw=PW-2*M,ah=PH-TOP-BOT;
+  var sliceH=Math.floor(canvas.width*ah/aw),maxPages=8,SC=1.5,brk=(canvas.__breaks||[]).map(function(y){return Math.round(y*SC);}),cuts=[0];
+  while(cuts.length<=maxPages&&canvas.height-cuts[cuts.length-1]>sliceH){   // pick the lowest safe break inside the page, else cut hard
+    var s0=cuts[cuts.length-1],lim=s0+sliceH,best=0;
+    for(var q=0;q<brk.length;q++){if(brk[q]<=lim&&brk[q]>s0+sliceH*0.45)best=brk[q];}
+    cuts.push(best||lim);
+  }
+  cuts.push(canvas.height);
+  var n=Math.min(maxPages,cuts.length-1);
+  for(var p=0;p<n;p++){
+    if(state.pages>0)doc.addPage();state.pages++;
+    var y0=cuts[p],h=Math.min(cuts[p+1],y0+sliceH)-y0;if(h<=0)break;
+    var t=document.createElement('canvas');t.width=canvas.width;t.height=h;
+    var cx=t.getContext('2d');cx.fillStyle='#f4f6fb';cx.fillRect(0,0,t.width,h);cx.drawImage(canvas,0,y0,canvas.width,h,0,0,canvas.width,h);
+    doc.addImage(t.toDataURL('image/jpeg',0.86),'JPEG',M,TOP,aw,h*aw/canvas.width);
+    doc.setFillColor(33,64,154);doc.rect(0,0,PW,11,'F');doc.setFillColor(245,130,32);doc.rect(0,11,PW,1.2,'F');
+    doc.setTextColor(255,255,255);doc.setFont('helvetica','bold');doc.setFontSize(11);doc.text('LFI CORE  |  '+title.replace(/[^\x20-\x7E]/g,'-'),M,7.4);
+    doc.setFont('helvetica','normal');doc.setFontSize(8);doc.text(n>1?('Part '+(p+1)+' of '+n):'',PW-M,7.4,{align:'right'});
+    state.footers.push(doc.getNumberOfPages());
+  }
+  if(cuts[n]<canvas.height){doc.setTextColor(120,120,120);doc.setFontSize(8);doc.text('Screen continues in the live dashboard (page limit reached).',M,PH-3);}
+}
+function _pdfFooters(doc,total){
+  var PW=297,PH=210,M=9,when=new Date().toLocaleString();
+  for(var i=1;i<=total;i++){doc.setPage(i);doc.setDrawColor(200,205,220);doc.line(M,PH-7.5,PW-M,PH-7.5);
+    doc.setTextColor(90,98,110);doc.setFont('helvetica','normal');doc.setFontSize(7.5);
+    doc.text('Al Tasnim Enterprises LLC  |  PDO ODC South  |  LFI CORE - Control Ownership Review & Embedding',M,PH-3.5);
+    doc.text('Printed '+when+'   |   Page '+i+' of '+total,PW-M,PH-3.5,{align:'right'});}
+}
+function _pdfNewDoc(){var C=window.jspdf?window.jspdf.jsPDF:window.jsPDF;if(!C)throw new Error('PDF library not loaded.');return new C({orientation:'landscape',unit:'mm',format:'a4'});}
+// 2) Current screen -> PDF file
+function pdfThisScreen(){
+  if(PDF_BUSY)return;PDF_BUSY=true;var title=_pdfTitle();
+  _pdfProg(true,'Creating PDF','Capturing: '+title,30);
+  var doc,st={pages:0,footers:[]};
+  Promise.resolve().then(function(){doc=_pdfNewDoc();return _pdfCapture();}).then(function(cv){
+    _pdfProg(true,'Creating PDF','Building pages\u2026',75);_pdfAddScreen(doc,cv,title,st);_pdfFooters(doc,doc.getNumberOfPages());
+    doc.save('LFI_CORE_'+title.replace(/[^\w]+/g,'_').replace(/^_|_$/g,'')+'_'+_pdfStamp()+'.pdf');
+  }).catch(function(e){console.error('pdfThisScreen',e);alert('PDF export failed: '+(e&&e.message||e));})
+  .then(function(){_pdfProg(false);PDF_BUSY=false;});
+}
+// 3) Every screen -> one PDF
+function pdfAllScreens(){
+  if(PDF_BUSY)return;
+  if(!RAW||!RAW.length){alert('Data is still loading. Click Refresh Data, then try again.');return;}
+  var list=PDF_SCREENS.filter(function(s){return s.page!=='committee'||(COMMITTEE_CACHE&&COMMITTEE_CACHE.identity&&COMMITTEE_CACHE.identity.ok);});
+  if(typeof BBS_ENABLED!=='undefined'&&BBS_ENABLED){[['bbsobs','BBS \u2014 Observations'],['bbsnm','BBS \u2014 Near Misses'],['bbsrev','BBS \u2014 Review & Actions'],['bbsperf','BBS \u2014 Performance']].forEach(function(b){list.push({page:b[0],title:b[1],wait:1600});});}
+  PDF_BUSY=true;var orig=CUR_PAGE||'lfi',doc,st={pages:0,footers:[]},skipped=[];
+  try{doc=_pdfNewDoc();}catch(e){PDF_BUSY=false;alert(e.message);return;}
+  var chain=Promise.resolve();
+  list.forEach(function(s,i){
+    chain=chain.then(function(){
+      _pdfProg(true,'Creating PDF \u2014 screen '+(i+1)+' of '+list.length,s.title,Math.round(i/list.length*90)+5);
+      navTo(s.page,_pdfNavEl(s.page));window.scrollTo(0,0);
+      return _pdfWait(s.wait);
+    }).then(function(){return _pdfCapture();}).then(function(cv){_pdfAddScreen(doc,cv,s.title,st);})
+    .catch(function(e){console.warn('screen skipped',s.page,e);skipped.push(s.title);});
+  });
+  chain.then(function(){
+    if(!st.pages)throw new Error('No screen could be captured.');
+    _pdfProg(true,'Creating PDF','Saving file\u2026',97);
+    _pdfFooters(doc,doc.getNumberOfPages());doc.save('LFI_CORE_All_Screens_'+_pdfStamp()+'.pdf');
+    if(skipped.length)alert('PDF saved. These screens could not be captured: '+skipped.join(', '));
+  }).catch(function(e){console.error('pdfAllScreens',e);alert('PDF export failed: '+(e&&e.message||e));})
+  .then(function(){try{navTo(orig,_pdfNavEl(orig));}catch(e){}_pdfProg(false);PDF_BUSY=false;});
 }
 
 // ── PDF Export ────────────────────────────────────────────────
